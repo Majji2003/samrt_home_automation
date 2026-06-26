@@ -1,0 +1,484 @@
+/************************************************************
+   SMART HOME AUTOMATION SYSTEM USING ESP32 + BLYNK
+   FINAL UPDATED VERSION
+ ************************************************************/
+
+// ---------------- BLYNK ----------------
+
+#define BLYNK_TEMPLATE_ID "TMPLxxxxxxx"
+#define BLYNK_TEMPLATE_NAME "Smart Home"
+#define BLYNK_AUTH_TOKEN "YourAuthToken"
+
+#define BLYNK_PRINT Serial
+
+// ---------------- LIBRARIES ----------------
+
+#include <WiFi.h>
+#include <BlynkSimpleEsp32.h>
+#include <SPI.h>
+#include <MFRC522.h>
+#include <ESP32Servo.h>
+#include <DHT.h>
+#include <Adafruit_NeoPixel.h>
+
+// ---------------- WIFI ----------------
+
+char auth[] = BLYNK_AUTH_TOKEN;
+
+char ssid[] = "YOUR_WIFI_NAME";
+char pass[] = "YOUR_WIFI_PASSWORD";
+
+// ---------------- PIN DEFINITIONS ----------------
+
+// Relay
+#define RELAY_LIGHT 21
+#define RELAY_FAN   22
+
+// Sensors
+#define PIR_PIN     27
+#define LDR_PIN     33
+#define MQ5_PIN     34
+#define RAIN_PIN    35
+#define DHT_PIN     14
+
+// Outputs
+#define BUZZER      25
+#define LED_LDR     2
+
+// Servo
+#define SERVO_DOOR   26
+#define SERVO_WINDOW 15
+
+// RFID
+#define SS_PIN   5
+#define RST_PIN  4
+
+// NeoPixel
+#define NEOPIXEL_PIN 13
+#define NUMPIXELS 8
+
+// ---------------- OBJECTS ----------------
+
+DHT dht(DHT_PIN, DHT22);
+
+MFRC522 rfid(SS_PIN, RST_PIN);
+
+Servo doorServo;
+Servo windowServo;
+
+Adafruit_NeoPixel pixels(NUMPIXELS, NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
+
+// ---------------- THRESHOLDS ----------------
+
+int ldrThreshold = 2000;
+
+int gasThreshold = 2000;
+
+int rainThreshold = 2000;
+
+float tempThreshold = 40.0;
+
+float humThreshold  = 90.0;
+
+// ---------------- STATES ----------------
+
+bool rainDetected = false;
+
+// ---------------- NEOPIXEL MODES ----------------
+
+// 0 = DIM
+// 1 = WARM
+// 2 = BRIGHT
+// 3 = OFF
+
+int lightMode = 3;
+
+// ---------------- RFID TAGS ----------------
+
+String tag1 = "8681f705";
+
+String tag2 = "d4ba3e06";
+
+// ---------------- BLYNK CONTROL ----------------
+
+BLYNK_WRITE(V0) {
+
+  int state = param.asInt();
+
+  digitalWrite(RELAY_LIGHT, state ? LOW : HIGH);
+}
+
+BLYNK_WRITE(V1) {
+
+  int state = param.asInt();
+
+  digitalWrite(RELAY_FAN, state ? LOW : HIGH);
+}
+
+BLYNK_WRITE(V10) {
+
+  lightMode = param.asInt();
+
+  updateNeoPixel();
+}
+
+// ---------------- NORMAL NEOPIXEL ----------------
+
+void updateNeoPixel() {
+
+  // DIM BLUE
+
+  if (lightMode == 0) {
+
+    for (int i = 0; i < NUMPIXELS; i++) {
+
+      pixels.setPixelColor(i, pixels.Color(0, 0, 40));
+    }
+  }
+
+  // WARM YELLOW
+
+  else if (lightMode == 1) {
+
+    for (int i = 0; i < NUMPIXELS; i++) {
+
+      pixels.setPixelColor(i, pixels.Color(255, 140, 40));
+    }
+  }
+
+  // BRIGHT WHITE
+
+  else if (lightMode == 2) {
+
+    for (int i = 0; i < NUMPIXELS; i++) {
+
+      pixels.setPixelColor(i, pixels.Color(120, 120, 120));
+    }
+  }
+
+  // OFF
+
+  else {
+
+    pixels.clear();
+  }
+
+  pixels.show();
+}
+
+// ---------------- ALERT RED FLASH ----------------
+
+void flashRed() {
+
+  for (int i = 0; i < NUMPIXELS; i++) {
+
+    pixels.setPixelColor(i, pixels.Color(255, 0, 0));
+  }
+
+  pixels.show();
+
+  delay(150);
+
+  pixels.clear();
+
+  pixels.show();
+
+  delay(150);
+}
+
+// ---------------- SETUP ----------------
+
+void setup() {
+
+  Serial.begin(115200);
+
+  // Pin Modes
+
+  pinMode(RELAY_LIGHT, OUTPUT);
+
+  pinMode(RELAY_FAN, OUTPUT);
+
+  pinMode(BUZZER, OUTPUT);
+
+  pinMode(PIR_PIN, INPUT);
+
+  pinMode(LED_LDR, OUTPUT);
+
+  // Relay OFF initially
+
+  digitalWrite(RELAY_LIGHT, HIGH);
+
+  digitalWrite(RELAY_FAN, HIGH);
+
+  digitalWrite(BUZZER, LOW);
+
+  // Servo Setup
+
+  doorServo.attach(SERVO_DOOR);
+
+  windowServo.attach(SERVO_WINDOW);
+
+  // Initial positions
+
+  doorServo.write(0);
+
+  windowServo.write(0);
+
+  // RFID
+
+  SPI.begin(18, 19, 23, SS_PIN);
+
+  rfid.PCD_Init();
+
+  // DHT
+
+  dht.begin();
+
+  // NeoPixel
+
+  pixels.begin();
+
+  pixels.setBrightness(80);
+
+  pixels.clear();
+
+  pixels.show();
+
+  // Blynk
+
+  Blynk.begin(auth, ssid, pass);
+
+  Serial.println("SMART HOME SYSTEM STARTED");
+}
+
+// ---------------- LOOP ----------------
+
+void loop() {
+
+  Blynk.run();
+
+  bool alert = false;
+
+  // ---------------- SENSOR VALUES ----------------
+
+  int ldrValue  = analogRead(LDR_PIN);
+
+  int gasValue  = analogRead(MQ5_PIN);
+
+  int rainValue = analogRead(RAIN_PIN);
+
+  int motion    = digitalRead(PIR_PIN);
+
+  float temp = dht.readTemperature();
+
+  float hum  = dht.readHumidity();
+
+  // ---------------- DEBUG VALUES ----------------
+
+  Serial.print("LDR: ");
+  Serial.println(ldrValue);
+
+  Serial.print("GAS: ");
+  Serial.println(gasValue);
+
+  Serial.print("RAIN: ");
+  Serial.println(rainValue);
+
+  Serial.print("PIR: ");
+  Serial.println(motion);
+
+  Serial.print("TEMP: ");
+  Serial.println(temp);
+
+  Serial.print("HUM: ");
+  Serial.println(hum);
+
+  Serial.println("---------------------");
+
+  // ---------------- LDR AUTO LIGHT ----------------
+
+  if (ldrValue < ldrThreshold) {
+
+    digitalWrite(LED_LDR, HIGH);
+
+    Blynk.virtualWrite(V2, "DARK");
+  }
+
+  else {
+
+    digitalWrite(LED_LDR, LOW);
+
+    Blynk.virtualWrite(V2, "BRIGHT");
+  }
+
+  // ---------------- PIR MOTION ----------------
+
+  if (motion == HIGH) {
+
+    alert = true;
+
+    Blynk.virtualWrite(V3, "MOTION DETECTED");
+  }
+
+  // ---------------- MQ5 GAS SENSOR ----------------
+
+  if (gasValue > gasThreshold) {
+
+    alert = true;
+
+    Blynk.virtualWrite(V4, "GAS ALERT");
+  }
+
+  // ---------------- RAIN SENSOR ----------------
+
+  // ONLY WINDOW CLOSES DURING RAIN
+
+  if (rainValue < rainThreshold && !rainDetected) {
+
+    rainDetected = true;
+
+    windowServo.write(90);
+
+    Blynk.virtualWrite(V5, "RAIN DETECTED");
+  }
+
+  else if (rainValue >= rainThreshold && rainDetected) {
+
+    rainDetected = false;
+
+    windowServo.write(0);
+
+    Blynk.virtualWrite(V5, "NO RAIN");
+  }
+
+  // ---------------- DHT22 ----------------
+
+  if (!isnan(temp) && !isnan(hum)) {
+
+    Blynk.virtualWrite(V6, temp);
+
+    Blynk.virtualWrite(V7, hum);
+
+    if (temp > tempThreshold ||
+        hum > humThreshold) {
+
+      alert = true;
+
+      Blynk.virtualWrite(V8, "TEMP/HUM ALERT");
+    }
+  }
+
+  // ---------------- RFID ----------------
+
+  if (!rfid.PICC_IsNewCardPresent()) {
+
+    // No card
+  }
+
+  else if (!rfid.PICC_ReadCardSerial()) {
+
+    // Cannot read card
+  }
+
+  else {
+
+    String currentTag = "";
+
+    for (byte i = 0; i < rfid.uid.size; i++) {
+
+      if (rfid.uid.uidByte[i] < 0x10)
+        currentTag += "0";
+
+      currentTag += String(rfid.uid.uidByte[i], HEX);
+    }
+
+    currentTag.toLowerCase();
+
+    Serial.print("Scanned UID: ");
+    Serial.println(currentTag);
+
+    // -------- AUTHORIZED TAG 1 --------
+
+    if (currentTag == tag1) {
+
+      Serial.println("Vamsi - Access Granted ✅");
+
+      Blynk.virtualWrite(V9, "Vamsi Access Granted");
+
+      // Open Door
+
+      doorServo.write(90);
+
+      delay(3000);
+
+      // Close Door
+
+      doorServo.write(0);
+    }
+
+    // -------- AUTHORIZED TAG 2 --------
+
+    else if (currentTag == tag2) {
+
+      Serial.println("Loki Bhai - Access Granted ✅");
+
+      Blynk.virtualWrite(V9, "Loki Bhai Access Granted");
+
+      // Open Door
+
+      doorServo.write(90);
+
+      delay(3000);
+
+      // Close Door
+
+      doorServo.write(0);
+    }
+
+    // -------- ACCESS DENIED --------
+
+    else {
+
+      Serial.println("Access Denied ❌");
+
+      Blynk.virtualWrite(V9, "ACCESS DENIED");
+
+      digitalWrite(BUZZER, HIGH);
+
+      flashRed();
+
+      Blynk.logEvent(
+        "rfid_alert",
+        "Unauthorized RFID Access Attempt!"
+      );
+
+      delay(3000);
+
+      digitalWrite(BUZZER, LOW);
+    }
+
+    rfid.PICC_HaltA();
+
+    rfid.PCD_StopCrypto1();
+
+    delay(1000);
+  }
+
+  // ---------------- FINAL ALERT CONTROL ----------------
+
+  if (alert) {
+
+    digitalWrite(BUZZER, HIGH);
+
+    flashRed();
+  }
+
+  else {
+
+    digitalWrite(BUZZER, LOW);
+
+    updateNeoPixel();
+  }
+
+  delay(500);
+}

@@ -1,0 +1,83 @@
+#define BLYNK_TEMPLATE_ID "YourTemplateID"
+#define BLYNK_DEVICE_NAME "RainSystem"
+#define BLYNK_AUTH_TOKEN "YourAuthToken"
+
+#include <WiFi.h>
+#include <BlynkSimpleEsp32.h>
+#include <ESP32Servo.h>
+
+// WiFi credentials
+char ssid[] = "YOUR_WIFI_NAME";
+char pass[] = "YOUR_WIFI_PASSWORD";
+
+// Rain sensor pin
+#define RAIN_SENSOR 4
+
+// Servo pins
+#define SERVO_W1 13
+#define SERVO_W2 12
+#define SERVO_D1 14
+#define SERVO_D2 27
+
+Servo window1, window2, door1, door2;
+
+bool rainDetected = false;
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(RAIN_SENSOR, INPUT);
+
+  window1.attach(SERVO_W1);
+  window2.attach(SERVO_W2);
+  door1.attach(SERVO_D1);
+  door2.attach(SERVO_D2);
+
+  Blynk.begin(BLYNK_AUTH_TOKEN, ssid, pass);
+
+  openAll();
+}
+
+void loop() {
+  Blynk.run();
+
+  int rainState = digitalRead(RAIN_SENSOR);
+
+  if (rainState == LOW && !rainDetected) {
+    rainDetected = true;
+
+    Serial.println("Rain detected → Closing");
+    closeAll();
+
+    Blynk.virtualWrite(V0, 255); // LED ON
+    Blynk.logEvent("rain_alert", "🌧️ Rain detected! Doors & windows closed.");
+  }
+
+  if (rainState == HIGH && rainDetected) {
+    rainDetected = false;
+
+    Serial.println("No rain → Opening");
+    openAll();
+
+    Blynk.virtualWrite(V0, 0); // LED OFF
+    Blynk.logEvent("rain_stop", "☀️ Rain stopped! Doors & windows opened.");
+  }
+
+  delay(500);
+}
+
+// OPEN
+void openAll() {
+  window1.write(0);
+  window2.write(0);
+  door1.write(0);
+  door2.write(0);
+}
+
+// CLOSE
+void closeAll() {
+  window1.write(90);
+  window2.write(90);
+  door1.write(90);
+  door2.write(90);
+}
